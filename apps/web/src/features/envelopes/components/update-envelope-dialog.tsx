@@ -4,6 +4,7 @@ import { Edit } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import { updateEnvelopeAction } from "@/features/envelopes/actions/update-envelope.action";
+import { EnvelopeMapper } from "@/features/envelopes/mappers/envelope.mapper";
 import type { EnvelopeFormValues } from "@/features/envelopes/schemas/envelope.schema";
 import type { EditableEnvelope } from "@/features/envelopes/types";
 import { CardActionButton } from "@/shared/components/common/card-action-button";
@@ -67,14 +68,7 @@ export const UpdateEnvelopeDialog = ({
     >
       <EnvelopeForm
         key={envelope.id}
-        defaultValues={{
-          name: envelope.name,
-          hasLimit: envelope.amount !== null,
-          amount: envelope.amount ?? "",
-          // Must pass envelope.currency explicitly; EnvelopeForm defaults to "COP".
-          currency: envelope.currency,
-          categoryId: envelope.category?.id ?? "",
-        }}
+        defaultValues={EnvelopeMapper.toFormValues(envelope)}
         isLoading={isPending}
         // Lock currency when the envelope already has expenses (spent > 0).
         isCurrencyLocked={Number(envelope.spent) > 0}

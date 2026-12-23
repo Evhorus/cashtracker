@@ -165,4 +165,31 @@ describe("toFormValues", () => {
 
     expect(formValues.description).toBe("");
   });
+
+  it("strips trailing .00 from Postgres decimal strings", () => {
+    const formValues = ExpenseMapper.toFormValues(
+      ExpenseMapper.fromApi(apiExpense),
+      "COP",
+    );
+
+    expect(formValues.amount).toBe("192500");
+  });
+
+  it("keeps real cents for two-decimal currencies", () => {
+    const formValues = ExpenseMapper.toFormValues(
+      ExpenseMapper.fromApi({ ...apiExpense, amount: "12.50" }),
+      "USD",
+    );
+
+    expect(formValues.amount).toBe("12.50");
+  });
+
+  it("rounds legacy COP decimals when currency is COP", () => {
+    const formValues = ExpenseMapper.toFormValues(
+      ExpenseMapper.fromApi({ ...apiExpense, amount: "192500.50" }),
+      "COP",
+    );
+
+    expect(formValues.amount).toBe("192501");
+  });
 });

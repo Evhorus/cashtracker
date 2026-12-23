@@ -83,7 +83,7 @@ export const UpdateExpenseDialog = ({
       <ExpenseForm
         key={expense.id}
         currency={currency}
-        defaultValues={ExpenseMapper.toFormValues(expense)}
+        defaultValues={ExpenseMapper.toFormValues(expense, currency)}
         onSubmit={handleUpdate}
         isLoading={isPending}
         onCloseDialog={() => setOpen(false)}

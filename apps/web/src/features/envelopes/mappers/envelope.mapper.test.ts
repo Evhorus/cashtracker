@@ -216,3 +216,42 @@ describe("fromApi", () => {
     expect(EnvelopeMapper.fromApi(apiEnvelope).expenseDateRange).toBeNull();
   });
 });
+
+describe("toFormValues", () => {
+  const baseEnvelope = {
+    id: "e1",
+    name: "Mercado",
+    amount: "500000.00",
+    currency: "COP" as const,
+    spent: "0.00",
+    category: null,
+  };
+
+  it("strips trailing .00 from whole envelope limits", () => {
+    const formValues = EnvelopeMapper.toFormValues(baseEnvelope);
+
+    expect(formValues.hasLimit).toBe(true);
+    expect(formValues.amount).toBe("500000");
+    expect(formValues.currency).toBe("COP");
+  });
+
+  it("maps unlimited envelopes to hasLimit false and empty amount", () => {
+    const formValues = EnvelopeMapper.toFormValues({
+      ...baseEnvelope,
+      amount: null,
+    });
+
+    expect(formValues.hasLimit).toBe(false);
+    expect(formValues.amount).toBe("");
+  });
+
+  it("preserves real cents for two-decimal currencies", () => {
+    const formValues = EnvelopeMapper.toFormValues({
+      ...baseEnvelope,
+      currency: "USD",
+      amount: "120.50",
+    });
+
+    expect(formValues.amount).toBe("120.50");
+  });
+});

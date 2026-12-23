@@ -6,6 +6,11 @@ import {
   formatCalendarDateForApi,
   toFormCalendarDate,
 } from "@/shared/utils/date-helpers";
+import {
+  CURRENCY_MAP,
+  normalizeAmountString,
+  type CurrencyCode,
+} from "@/shared/utils/format-currency";
 import type { ExpenseFormValues } from "@/features/expenses/schemas/expense.schema";
 import type { ExpenseAPIResponseSchema } from "@/features/expenses/schemas/expense.schema";
 import type { Expense } from "@/features/expenses/types";
@@ -48,14 +53,18 @@ export const ExpenseMapper = {
   /** Converts UTC-anchored `expense.date` to a browser-local Date for react-day-picker (client-only). */
   toFormValues: (
     expense: Expense,
+    currency?: CurrencyCode,
   ): Pick<
     ExpenseFormValues,
     "name" | "amount" | "description" | "date" | "paymentMethodId"
-  > => ({
-    name: expense.name,
-    amount: expense.amount,
-    description: expense.description ?? "",
-    date: toFormCalendarDate(expense.date),
-    paymentMethodId: expense.paymentMethod?.id ?? "",
-  }),
+  > => {
+    const decimalDigits = currency ? CURRENCY_MAP[currency].decimalDigits : 2;
+    return {
+      name: expense.name,
+      amount: normalizeAmountString(expense.amount, decimalDigits),
+      description: expense.description ?? "",
+      date: toFormCalendarDate(expense.date),
+      paymentMethodId: expense.paymentMethod?.id ?? "",
+    };
+  },
 };

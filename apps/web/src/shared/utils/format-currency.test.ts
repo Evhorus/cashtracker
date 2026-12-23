@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   CURRENCY_MAP,
   formatCurrency,
-  formatNumber,
+  formatEditableAmount,
+  getCurrencySeparators,
+  groupIntegerDigits,
+  normalizeAmountString,
   parseNumericValue,
 } from "./format-currency";
 
@@ -73,17 +76,74 @@ describe("formatCurrency", () => {
   });
 });
 
-describe("formatNumber", () => {
-  it("groups without a currency symbol", () => {
-    expect(normalize(formatNumber(1000000, COP))).toBe("1.000.000");
+describe("getCurrencySeparators", () => {
+  it("extracts locale-specific group and decimal separators", () => {
+    expect(getCurrencySeparators(COP.locale)).toEqual({
+      group: ".",
+      decimal: ",",
+    });
+    expect(getCurrencySeparators(USD.locale)).toEqual({
+      group: ",",
+      decimal: ".",
+    });
+    expect(getCurrencySeparators(EUR.locale)).toEqual({
+      group: ".",
+      decimal: ",",
+    });
+  });
+});
+
+describe("groupIntegerDigits", () => {
+  it("groups digits from the right without converting to Number", () => {
+    expect(groupIntegerDigits("1000000", ".")).toBe("1.000.000");
+    expect(groupIntegerDigits("999999999999999", ",")).toBe(
+      "999,999,999,999,999",
+    );
+    expect(groupIntegerDigits("42", ".")).toBe("42");
+  });
+});
+
+describe("normalizeAmountString", () => {
+  it("strips trailing .00, .0 and bare decimal marks", () => {
+    expect(normalizeAmountString("120000.00", 2)).toBe("120000");
+    expect(normalizeAmountString("120000.0", 2)).toBe("120000");
+    expect(normalizeAmountString("120000.", 2)).toBe("120000");
+    expect(normalizeAmountString("120000.00", 0)).toBe("120000");
   });
 
-  it("forces trailing zeros when the caller knows a decimal was typed", () => {
-    // price-input.tsx passes minimumFractionDigits based on whether the
-    // raw string had a decimal point - a number alone can't tell "9.50"
-    // from "9.5".
-    expect(normalize(formatNumber(9.5, COP, 2))).toBe("9,50");
-    expect(normalize(formatNumber(9.5, COP, 0))).toBe("9,5");
+  it("preserves and pads real cents for two-decimal currencies", () => {
+    expect(normalizeAmountString("12.50", 2)).toBe("12.50");
+    expect(normalizeAmountString("12.5", 2)).toBe("12.50");
+    expect(normalizeAmountString(".5", 2)).toBe("0.50");
+    expect(normalizeAmountString("12.004", 2)).toBe("12");
+    expect(normalizeAmountString("12.999", 2)).toBe("13");
+  });
+
+  it("rounds non-zero fractions for zero-decimal currencies", () => {
+    expect(normalizeAmountString("120000.50", 0)).toBe("120001");
+    expect(normalizeAmountString("120000.49", 0)).toBe("120000");
+  });
+
+  it("handles zero, empty, invalid and very large amounts", () => {
+    expect(normalizeAmountString("0", 0)).toBe("0");
+    expect(normalizeAmountString("0.00", 2)).toBe("0");
+    expect(normalizeAmountString("", 2)).toBe("");
+    expect(normalizeAmountString(undefined, 2)).toBe("");
+    expect(normalizeAmountString("-5", 2)).toBe("");
+    expect(normalizeAmountString("abc", 2)).toBe("");
+    expect(normalizeAmountString("999999999999999", 0)).toBe("999999999999999");
+    expect(normalizeAmountString("9999999999.99", 2)).toBe("9999999999.99");
+  });
+});
+
+describe("formatEditableAmount", () => {
+  it("formats canonical amounts cleanly per currency", () => {
+    expect(formatEditableAmount("120000.00", COP)).toBe("120.000");
+    expect(formatEditableAmount("120000.00", USD)).toBe("120,000");
+    expect(formatEditableAmount("120000.00", EUR)).toBe("120.000");
+    expect(formatEditableAmount("1234.5", USD)).toBe("1,234.50");
+    expect(formatEditableAmount("1234.5", EUR)).toBe("1.234,50");
+    expect(formatEditableAmount("", COP)).toBe("");
   });
 });
 
