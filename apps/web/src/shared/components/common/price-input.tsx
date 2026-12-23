@@ -1,18 +1,27 @@
 import {
+  useLayoutEffect,
+  useRef,
   useState,
   type ChangeEvent,
   type FocusEvent,
   type InputHTMLAttributes,
+  type KeyboardEvent,
+  type Ref,
 } from "react";
 import type { ControllerRenderProps, FieldValues } from "react-hook-form";
 
 import { Input } from "@/shared/components/ui/input";
 import {
   DEFAULT_CURRENCY_CONFIG,
-  formatNumber,
-  parseNumericValue,
+  formatEditableAmount,
+  getCurrencySeparators,
+  normalizeAmountString,
   type CurrencyConfig,
 } from "@/shared/utils/format-currency";
+import {
+  parsePriceInputEdit,
+  resolveSeparatorKeyEdit,
+} from "@/shared/utils/price-input-parser";
 
 export interface PriceInputProps<T extends FieldValues> extends Omit<
   InputHTMLAttributes<HTMLInputElement>,
@@ -22,33 +31,16 @@ export interface PriceInputProps<T extends FieldValues> extends Omit<
   onChange: ControllerRenderProps<T>["onChange"];
   disabled?: boolean;
   currencyConfig?: CurrencyConfig;
+  ref?: Ref<HTMLInputElement>;
 }
 
-// Splits raw input into integer/fractional digits; if digits after the last
-// separator exceed `maxDecimals`, treats all separators as thousands grouping.
-function splitDecimalInput(
-  raw: string,
-  maxDecimals: number,
-): { integerDigits: string; fractionalDigits?: string } {
-  const decimalIndex =
-    maxDecimals > 0 ? Math.max(raw.lastIndexOf("."), raw.lastIndexOf(",")) : -1;
-
-  if (decimalIndex === -1) {
-    return { integerDigits: raw.replace(/[^0-9]/g, "") };
-  }
-
-  const tailDigits = raw.slice(decimalIndex + 1).replace(/[^0-9]/g, "");
-  if (tailDigits.length > maxDecimals) {
-    return { integerDigits: raw.replace(/[^0-9]/g, "") };
-  }
-
-  return {
-    integerDigits: raw.slice(0, decimalIndex).replace(/[^0-9]/g, ""),
-    fractionalDigits: tailDigits,
-  };
+function getInputType(event: Event): string | undefined {
+  return "inputType" in event && typeof event.inputType === "string"
+    ? event.inputType
+    : undefined;
 }
 
-/** Currency-aware amount input: ungrouped while focused to avoid decimal/thousands ambiguity, grouped on blur. */
+/** Currency-aware amount input with live thousands grouping, caret preservation, and clean decimals. */
 export function PriceInput<T extends FieldValues>({
   value,
   onChange,
@@ -56,61 +48,95 @@ export function PriceInput<T extends FieldValues>({
   currencyConfig = DEFAULT_CURRENCY_CONFIG,
   onFocus: fieldOnFocus,
   onBlur: fieldOnBlur,
+  onKeyDown: fieldOnKeyDown,
+  ref: forwardedRef,
   ...field
 }: PriceInputProps<T>) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const [isFocused, setIsFocused] = useState(false);
-  const [editableText, setEditableText] = useState("");
+  const [draft, setDraft] = useState<{ text: string; caret: number | null }>({
+    text: "",
+    caret: null,
+  });
 
-  const allowsDecimals = currencyConfig.decimalDigits > 0;
-  const decimalSeparator = currencyConfig.locale.startsWith("en") ? "." : ",";
+  const { group } = getCurrencySeparators(currencyConfig.locale);
+  const formattedDisplay = formatEditableAmount(value, currencyConfig);
+  const displayValue = isFocused ? draft.text : formattedDisplay;
+  const inputMode = currencyConfig.decimalDigits > 0 ? "decimal" : "numeric";
 
-  const formattedValue = (() => {
-    if (value === undefined || value === "") return "";
-    const num = parseNumericValue(value);
-    if (num === 0) return "";
-    const minimumFractionDigits = value.includes(".")
-      ? currencyConfig.decimalDigits
-      : 0;
-    return formatNumber(num, currencyConfig, minimumFractionDigits);
-  })();
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (draft.caret === null || !input || document.activeElement !== input) {
+      return;
+    }
+    input.setSelectionRange(draft.caret, draft.caret);
+  }, [draft]);
+
+  const setRefs = (node: HTMLInputElement | null) => {
+    inputRef.current = node;
+    if (typeof forwardedRef === "function") {
+      forwardedRef(node);
+    } else if (forwardedRef) {
+      forwardedRef.current = node;
+    }
+  };
+
+  const applyEdit = (
+    raw: string,
+    caretPos: number,
+    prevDisplay: string,
+    inputType?: string,
+  ) => {
+    const result = parsePriceInputEdit({
+      raw,
+      caretPos,
+      prevDisplay,
+      config: currencyConfig,
+      inputType,
+    });
+    setIsFocused(true);
+    setDraft({ text: result.display, caret: result.caret });
+    onChange(result.canonical);
+  };
 
   const handleFocus = (e: FocusEvent<HTMLInputElement>) => {
     setIsFocused(true);
-    setEditableText(
-      value && value !== "" ? value.replace(".", decimalSeparator) : "",
-    );
+    setDraft({ text: formattedDisplay, caret: null });
     fieldOnFocus?.(e);
   };
 
   const handleBlur = (e: FocusEvent<HTMLInputElement>) => {
     setIsFocused(false);
+    const cleaned = normalizeAmountString(value, currencyConfig.decimalDigits);
+    if (cleaned !== (value ?? "")) {
+      onChange(cleaned);
+    }
     fieldOnBlur?.(e);
   };
 
   const handleChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const { integerDigits, fractionalDigits } = splitDecimalInput(
-      e.target.value,
-      currencyConfig.decimalDigits,
-    );
+    const raw = e.target.value;
+    const caretPos = e.target.selectionStart ?? raw.length;
+    applyEdit(raw, caretPos, displayValue, getInputType(e.nativeEvent));
+  };
 
-    if (integerDigits === "" && !fractionalDigits) {
-      setEditableText("");
-      onChange("");
-      return;
-    }
+  const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    fieldOnKeyDown?.(e);
+    if (e.defaultPrevented) return;
 
-    setEditableText(
-      fractionalDigits !== undefined
-        ? `${integerDigits}${decimalSeparator}${fractionalDigits}`
-        : integerDigits,
-    );
+    const { selectionStart, selectionEnd } = e.currentTarget;
+    if (selectionStart === null || selectionStart !== selectionEnd) return;
 
-    // Always emit canonical "." decimal form for the form and API.
-    onChange(
-      fractionalDigits !== undefined
-        ? `${integerDigits || "0"}.${fractionalDigits}`
-        : integerDigits,
+    const edit = resolveSeparatorKeyEdit(
+      e.key,
+      displayValue,
+      selectionStart,
+      group,
     );
+    if (!edit) return;
+
+    e.preventDefault();
+    applyEdit(edit.raw, edit.caretPos, displayValue);
   };
 
   return (
@@ -120,13 +146,15 @@ export function PriceInput<T extends FieldValues>({
       </span>
       <Input
         {...field}
+        ref={setRefs}
         type="text"
-        inputMode={allowsDecimals ? "decimal" : "numeric"}
+        inputMode={inputMode}
         className="pl-8"
-        value={isFocused ? editableText : formattedValue}
+        value={displayValue}
         onFocus={handleFocus}
         onBlur={handleBlur}
         onChange={handleChange}
+        onKeyDown={handleKeyDown}
         placeholder="0"
         autoComplete="off"
         disabled={disabled}

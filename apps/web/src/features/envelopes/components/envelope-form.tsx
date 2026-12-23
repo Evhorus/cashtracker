@@ -24,6 +24,8 @@ import { useIsDesktop } from "@/shared/hooks/use-media-query";
 import {
   CURRENCY_MAP,
   DEFAULT_CURRENCY_CONFIG,
+  normalizeAmountString,
+  type CurrencyCode,
 } from "@/shared/utils/format-currency";
 
 interface EnvelopeFormProps {
@@ -47,17 +49,18 @@ export const EnvelopeForm = ({
   const t = useTranslations("envelopes.form");
   const isDesktop = useIsDesktop();
   const tCommon = useTranslations("common");
-  const { handleSubmit, control } = useForm<EnvelopeFormValues>({
-    resolver: zodResolver(buildEnvelopeFormSchema(tValidation)),
-    defaultValues: {
-      name: "",
-      hasLimit: false,
-      amount: "",
-      currency: "COP",
-      categoryId: "",
-      ...defaultValues,
-    },
-  });
+  const { handleSubmit, control, getValues, setValue } =
+    useForm<EnvelopeFormValues>({
+      resolver: zodResolver(buildEnvelopeFormSchema(tValidation)),
+      defaultValues: {
+        name: "",
+        hasLimit: false,
+        amount: "",
+        currency: "COP",
+        categoryId: "",
+        ...defaultValues,
+      },
+    });
 
   const selectedCurrency = useWatch({
     control,
@@ -68,6 +71,27 @@ export const EnvelopeForm = ({
     control,
     name: "hasLimit",
   });
+
+  const selectedCurrencyConfig = selectedCurrency
+    ? CURRENCY_MAP[selectedCurrency]
+    : DEFAULT_CURRENCY_CONFIG;
+
+  const handleCurrencyChange = (
+    nextCurrency: CurrencyCode,
+    onFieldChange: (value: CurrencyCode) => void,
+  ) => {
+    onFieldChange(nextCurrency);
+    const currentAmount = getValues("amount");
+    if (!currentAmount) return;
+
+    const normalized = normalizeAmountString(
+      currentAmount,
+      CURRENCY_MAP[nextCurrency].decimalDigits,
+    );
+    if (normalized !== currentAmount) {
+      setValue("amount", normalized, { shouldValidate: true });
+    }
+  };
 
   return (
     <form onSubmit={handleSubmit(onSubmit)}>
@@ -95,6 +119,9 @@ export const EnvelopeForm = ({
                     <FieldLabel htmlFor="currency">{t("currency")}</FieldLabel>
                     <CurrencySelector
                       {...field}
+                      onChange={(nextCurrency) =>
+                        handleCurrencyChange(nextCurrency, field.onChange)
+                      }
                       id="currency"
                       aria-invalid={fieldState.invalid}
                       aria-describedby={
@@ -145,11 +172,7 @@ export const EnvelopeForm = ({
                       {...field}
                       aria-invalid={fieldState.invalid}
                       disabled={isLoading}
-                      currencyConfig={
-                        selectedCurrency
-                          ? CURRENCY_MAP[selectedCurrency]
-                          : DEFAULT_CURRENCY_CONFIG
-                      }
+                      currencyConfig={selectedCurrencyConfig}
                     />
                     <FieldError errors={[fieldState.error]} />
                   </Field>

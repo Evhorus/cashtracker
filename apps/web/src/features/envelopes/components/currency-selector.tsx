@@ -1,3 +1,4 @@
+import type { ChangeEvent } from "react";
 import { useTranslations } from "next-intl";
 
 import { cn } from "@/shared/lib/utils";
@@ -5,10 +6,11 @@ import {
   CURRENCY_MAP,
   type CurrencyCode,
 } from "@/shared/utils/format-currency";
+import { parseCurrencyParam } from "@/shared/utils/url-params";
 
 export interface CurrencySelectorProps {
-  value: string;
-  onChange: (value: string) => void;
+  value: CurrencyCode;
+  onChange: (value: CurrencyCode) => void;
   disabled?: boolean;
   className?: string;
   id?: string;
@@ -26,11 +28,17 @@ export function CurrencySelector({
   "aria-describedby": ariaDescribedBy,
 }: CurrencySelectorProps) {
   const t = useTranslations("currencies");
+
+  const handleChange = (e: ChangeEvent<HTMLSelectElement>) => {
+    const next = parseCurrencyParam(e.target.value);
+    if (next) onChange(next);
+  };
+
   return (
     <select
       id={id}
       value={value}
-      onChange={(e) => onChange(e.target.value)}
+      onChange={handleChange}
       disabled={disabled}
       aria-invalid={ariaInvalid}
       aria-describedby={ariaDescribedBy}

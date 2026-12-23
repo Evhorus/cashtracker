@@ -2,10 +2,9 @@
  * @vitest-environment jsdom
  */
 import { useState } from "react";
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup } from "@testing-library/react";
 
 import { PriceInput } from "@/shared/components/common/price-input";
 import {
@@ -15,23 +14,15 @@ import {
 
 afterEach(cleanup);
 
-/**
- * The one piece of genuinely intricate logic that lives inside a
- * component rather than a pure function, and the only reason this suite
- * pays for a DOM.
- *
- * Its whole design rests on one rule: while the user is typing, never
- * insert a thousands separator. Everything below tests a consequence of
- * that rule, or the heuristic that exists because of it - deciding
- * whether a typed "." or "," was a decimal mark or a grouping separator,
- * which cannot be answered from the character alone when a currency uses
- * the same one for both (COP and EUR group with "." and decimalize with
- * ",").
- */
-
 /** Mirrors how react-hook-form drives this: the parent owns the value. */
-function Harness({ config }: { config: CurrencyConfig }) {
-  const [value, setValue] = useState<string>("");
+function Harness({
+  config,
+  initialValue = "",
+}: {
+  config: CurrencyConfig;
+  initialValue?: string;
+}) {
+  const [value, setValue] = useState<string>(initialValue);
 
   return (
     <>
@@ -51,200 +42,340 @@ function Harness({ config }: { config: CurrencyConfig }) {
 const canonical = () => screen.getByTestId("canonical").textContent;
 const field = () => screen.getByRole("textbox") as HTMLInputElement;
 
-describe("while typing", () => {
-  it("never inserts a thousands separator", async () => {
+describe("live thousands grouping", () => {
+  it("groups COP thousands while typing without changing canonical value", async () => {
     const user = userEvent.setup();
     render(<Harness config={CURRENCY_MAP.COP} />);
 
     await user.click(field());
     await user.type(field(), "1000000");
 
-    // The rule the whole component is built on: no grouping mid-typing,
-    // so there is never a separator on screen that could be confused
-    // with the decimal mark the user is about to type.
-    expect(field().value).toBe("1000000");
+    expect(field().value).toBe("1.000.000");
     expect(canonical()).toBe("1000000");
   });
 
-  it("shows the currency's own decimal mark, whichever key was pressed", async () => {
+  it("groups USD thousands and keeps decimal point while typing", async () => {
+    const user = userEvent.setup();
+    render(<Harness config={CURRENCY_MAP.USD} />);
+
+    await user.click(field());
+    await user.type(field(), "1234.56");
+
+    expect(field().value).toBe("1,234.56");
+    expect(canonical()).toBe("1234.56");
+  });
+
+  it("groups EUR thousands and uses comma decimal while typing", async () => {
+    const user = userEvent.setup();
+    render(<Harness config={CURRENCY_MAP.EUR} />);
+
+    await user.click(field());
+    await user.type(field(), "1234.56");
+
+    expect(field().value).toBe("1.234,56");
+    expect(canonical()).toBe("1234.56");
+  });
+
+  it("preserves large 15-digit integers without float rounding", async () => {
     const user = userEvent.setup();
     render(<Harness config={CURRENCY_MAP.COP} />);
 
-    // Most numeric keypads only have "." - requiring "," for COP would
-    // make cents unreachable for many people.
+    await user.click(field());
+    await user.type(field(), "999999999999999");
+
+    expect(field().value).toBe("999.999.999.999.999");
+    expect(canonical()).toBe("999999999999999");
+  });
+});
+
+describe("COP zero-decimal behaviour", () => {
+  it("uses numeric inputMode for COP", () => {
+    render(<Harness config={CURRENCY_MAP.COP} />);
+
+    expect(field()).toHaveProperty("inputMode", "numeric");
+  });
+
+  it("treats dots as grouping/ignored characters in COP", async () => {
+    const user = userEvent.setup();
+    render(<Harness config={CURRENCY_MAP.COP} />);
+
+    await user.click(field());
+    await user.type(field(), "12.000");
+
+    expect(field().value).toBe("12.000");
+    expect(canonical()).toBe("12000");
+  });
+
+  it("discards decimal marks so cents cannot be entered in COP", async () => {
+    const user = userEvent.setup();
+    render(<Harness config={CURRENCY_MAP.COP} />);
+
+    await user.click(field());
+    await user.type(field(), "12.50");
+
+    expect(field().value).toBe("1.250");
+    expect(canonical()).toBe("1250");
+  });
+});
+
+describe("EUR and USD decimals", () => {
+  it("offers decimal inputMode for two-decimal currencies", () => {
+    render(<Harness config={CURRENCY_MAP.USD} />);
+
+    expect(field()).toHaveProperty("inputMode", "decimal");
+  });
+
+  it("accepts numpad dot as EUR comma decimal mark", async () => {
+    const user = userEvent.setup();
+    render(<Harness config={CURRENCY_MAP.EUR} />);
+
     await user.click(field());
     await user.type(field(), "9.5");
 
     expect(field().value).toBe("9,5");
-    // Canonical form is always "." regardless of what was typed.
     expect(canonical()).toBe("9.5");
   });
 
-  it("accepts the currency's own decimal mark too", async () => {
+  it("accepts comma decimal mark in EUR", async () => {
     const user = userEvent.setup();
-    render(<Harness config={CURRENCY_MAP.COP} />);
+    render(<Harness config={CURRENCY_MAP.EUR} />);
 
     await user.click(field());
     await user.type(field(), "9,5");
 
+    expect(field().value).toBe("9,5");
     expect(canonical()).toBe("9.5");
   });
-});
 
-describe("separator heuristic", () => {
-  it('reads "12.000" as twelve thousand, not twelve', async () => {
-    const user = userEvent.setup();
-    render(<Harness config={CURRENCY_MAP.COP} />);
-
-    // The bug this exists to prevent: a COP user types the amount the
-    // way they write it. Treating "." as a decimal point would turn
-    // twelve thousand pesos into twelve, silently, with no error.
-    await user.click(field());
-    await user.type(field(), "12.000");
-
-    expect(canonical()).toBe("12000");
-  });
-
-  it("handles more than one grouping separator in one go", async () => {
-    const user = userEvent.setup();
-    render(<Harness config={CURRENCY_MAP.COP} />);
-
-    await user.click(field());
-    await user.type(field(), "12.000.000");
-
-    expect(canonical()).toBe("12000000");
-  });
-
-  it("still treats two trailing digits as cents", async () => {
-    const user = userEvent.setup();
-    render(<Harness config={CURRENCY_MAP.COP} />);
-
-    // Two digits after the mark is a real fraction for a 2-decimal
-    // currency; three or more cannot be.
-    await user.click(field());
-    await user.type(field(), "12.00");
-
-    expect(canonical()).toBe("12.00");
-  });
-
-  it("discards characters that are neither digits nor a decimal mark", async () => {
-    const user = userEvent.setup();
-    render(<Harness config={CURRENCY_MAP.COP} />);
-
-    await user.click(field());
-    await user.type(field(), "1a2b3");
-
-    expect(canonical()).toBe("123");
-  });
-});
-
-describe("on blur", () => {
-  it("groups the value for display without changing it", async () => {
-    const user = userEvent.setup();
-    render(<Harness config={CURRENCY_MAP.COP} />);
-
-    await user.click(field());
-    await user.type(field(), "1000000");
-    await user.tab();
-
-    expect(field().value).toBe("1.000.000");
-    // Display changed, stored value did not.
-    expect(canonical()).toBe("1000000");
-  });
-
-  it("keeps a trailing zero the user actually typed", async () => {
+  it("caps decimal digits at two", async () => {
     const user = userEvent.setup();
     render(<Harness config={CURRENCY_MAP.USD} />);
 
-    // "9.50" and "9.5" are the same number, so the component has to
-    // remember which was typed - dropping the zero reads as a different
-    // amount to someone entering cents.
     await user.click(field());
-    await user.type(field(), "9.50");
+    await user.type(field(), "9.509");
+
+    expect(field().value).toBe("9.50");
+    expect(canonical()).toBe("9.50");
+  });
+});
+
+describe("separator and caret edge cases", () => {
+  it('never turns EUR "1.200" into "1,20" on Backspace', async () => {
+    const user = userEvent.setup();
+    render(<Harness config={CURRENCY_MAP.EUR} initialValue="1200" />);
+
+    await user.click(field());
+    field().setSelectionRange(5, 5);
+    await user.keyboard("{Backspace}");
+
+    expect(field().value).toBe("120");
+    expect(canonical()).toBe("120");
+  });
+
+  it('never turns USD "1,200" into "1.20" on Backspace', async () => {
+    const user = userEvent.setup();
+    render(<Harness config={CURRENCY_MAP.USD} initialValue="1200" />);
+
+    await user.click(field());
+    field().setSelectionRange(5, 5);
+    await user.keyboard("{Backspace}");
+
+    expect(field().value).toBe("120");
+    expect(canonical()).toBe("120");
+  });
+
+  it("deletes the preceding digit when pressing Backspace right after a group separator", async () => {
+    const user = userEvent.setup();
+    render(<Harness config={CURRENCY_MAP.COP} initialValue="120000" />);
+
+    await user.click(field());
+    // "120.|000" -> index 4
+    field().setSelectionRange(4, 4);
+    await user.keyboard("{Backspace}");
+
+    expect(field().value).toBe("12.000");
+    expect(canonical()).toBe("12000");
+    expect(field().selectionStart).toBe(2);
+  });
+
+  it("deletes the following digit when pressing Delete right before a group separator", async () => {
+    const user = userEvent.setup();
+    render(<Harness config={CURRENCY_MAP.COP} initialValue="120000" />);
+
+    await user.click(field());
+    // "120|.000" -> index 3
+    field().setSelectionRange(3, 3);
+    await user.keyboard("{Delete}");
+
+    expect(field().value).toBe("12.000");
+    expect(canonical()).toBe("12000");
+    expect(field().selectionStart).toBe(4);
+  });
+
+  it("inserts in the middle and keeps the caret right after the typed digit", async () => {
+    const user = userEvent.setup();
+    render(<Harness config={CURRENCY_MAP.COP} initialValue="120000" />);
+
+    await user.click(field());
+    // "1|20.000" -> index 1
+    field().setSelectionRange(1, 1);
+    await user.keyboard("5");
+
+    expect(field().value).toBe("1.520.000");
+    expect(canonical()).toBe("1520000");
+    // "1.5|20.000" -> index 3
+    expect(field().selectionStart).toBe(3);
+  });
+});
+
+describe("hydration and blur cleanup", () => {
+  it("hides trailing .00 from server values before and after focus", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <Harness config={CURRENCY_MAP.COP} initialValue="120000.00" />,
+    );
+
+    expect(field().value).toBe("120.000");
+    await user.click(field());
+    expect(field().value).toBe("120.000");
+    unmount();
+
+    render(<Harness config={CURRENCY_MAP.USD} initialValue="120000.00" />);
+    expect(field().value).toBe("120,000");
+    await user.click(field());
+    expect(field().value).toBe("120,000");
+  });
+
+  it("preserves real cents when hydrating USD amounts", async () => {
+    const user = userEvent.setup();
+    render(<Harness config={CURRENCY_MAP.USD} initialValue="12.50" />);
+
+    expect(field().value).toBe("12.50");
+    await user.click(field());
+    expect(field().value).toBe("12.50");
+  });
+
+  it("emits a valid integer for a trailing decimal mark and strips it on blur", async () => {
+    const user = userEvent.setup();
+    render(<Harness config={CURRENCY_MAP.USD} />);
+
+    await user.click(field());
+    await user.type(field(), "12.");
+
+    expect(canonical()).toBe("12");
+    await user.tab();
+    expect(field().value).toBe("12");
+    expect(canonical()).toBe("12");
+  });
+
+  it("strips .00 on blur when the user types zero cents", async () => {
+    const user = userEvent.setup();
+    render(<Harness config={CURRENCY_MAP.USD} />);
+
+    await user.click(field());
+    await user.type(field(), "12.00");
+    await user.tab();
+
+    expect(field().value).toBe("12");
+    expect(canonical()).toBe("12");
+  });
+
+  it("pads a single typed cent digit on blur", async () => {
+    const user = userEvent.setup();
+    render(<Harness config={CURRENCY_MAP.USD} />);
+
+    await user.click(field());
+    await user.type(field(), "9.5");
     await user.tab();
 
     expect(field().value).toBe("9.50");
     expect(canonical()).toBe("9.50");
   });
 
-  it("shows a whole amount with no decimals at all", async () => {
-    const user = userEvent.setup();
-    render(<Harness config={CURRENCY_MAP.COP} />);
-
-    await user.click(field());
-    await user.type(field(), "440500");
-    await user.tab();
-
-    expect(field().value).toBe("440.500");
-  });
-
-  it("re-opens for editing without the grouping it just added", async () => {
-    const user = userEvent.setup();
-    render(<Harness config={CURRENCY_MAP.COP} />);
-
-    await user.click(field());
-    await user.type(field(), "1000000");
-    await user.tab();
-    expect(field().value).toBe("1.000.000");
-
-    await user.click(field());
-
-    // Back to ungrouped digits, ready to keep typing - otherwise the
-    // separators it inserted would become input to parse on the next
-    // keystroke, which is the ambiguity the whole design avoids.
-    expect(field().value).toBe("1000000");
-  });
-
-  it("shows an empty field for an empty value rather than a zero", async () => {
+  it("keeps typed zero visible and leaves an empty field empty", async () => {
     const user = userEvent.setup();
     render(<Harness config={CURRENCY_MAP.COP} />);
 
     await user.click(field());
     await user.tab();
-
     expect(field().value).toBe("");
+    expect(canonical()).toBe("");
+
+    await user.click(field());
+    await user.type(field(), "0");
+    await user.tab();
+    expect(field().value).toBe("0");
+    expect(canonical()).toBe("0");
   });
 });
 
-describe("per-currency behaviour", () => {
-  it("uses each currency's own grouping and decimal marks", async () => {
+describe("fintech paste and range-delete edge cases", () => {
+  it("parses pasted COP bank-statement strings without multiplying by 100", async () => {
+    const cases: Array<[string, string, string]> = [
+      ["$ 120.000,00", "120.000", "120000"],
+      ["120,000.00", "120.000", "120000"],
+      ["120.000,50", "120.001", "120001"],
+      ["120.000", "120.000", "120000"],
+    ];
+
+    for (const [pasted, expectedDisplay, expectedCanonical] of cases) {
+      const user = userEvent.setup();
+      const { unmount } = render(<Harness config={CURRENCY_MAP.COP} />);
+
+      await user.click(field());
+      await user.paste(pasted);
+
+      expect(field().value).toBe(expectedDisplay);
+      expect(canonical()).toBe(expectedCanonical);
+      unmount();
+    }
+  });
+
+  it("replaces a longer EUR amount when pasting a shorter decimal amount", async () => {
     const user = userEvent.setup();
-    render(<Harness config={CURRENCY_MAP.USD} />);
+    render(<Harness config={CURRENCY_MAP.EUR} initialValue="1200000" />);
 
     await user.click(field());
-    await user.type(field(), "1234.56");
-    await user.tab();
+    field().setSelectionRange(0, field().value.length);
+    await user.paste("12.50");
 
-    // en-US: comma groups, dot decimalizes - the mirror image of COP.
+    expect(field().value).toBe("12,50");
+    expect(canonical()).toBe("12.50");
+  });
+
+  it("replaces a USD amount when pasting a European-formatted decimal amount", async () => {
+    const user = userEvent.setup();
+    render(<Harness config={CURRENCY_MAP.USD} initialValue="100000" />);
+
+    await user.click(field());
+    field().setSelectionRange(0, field().value.length);
+    await user.paste("1.234,56");
+
     expect(field().value).toBe("1,234.56");
     expect(canonical()).toBe("1234.56");
   });
 
-  it("offers a decimal keypad only when the currency has cents", () => {
-    render(<Harness config={CURRENCY_MAP.COP} />);
-
-    // "decimal", not "numeric": many mobile browsers omit the "." key
-    // for numeric, which would make cents unreachable.
-    expect(field()).toHaveProperty("inputMode", "decimal");
-  });
-
-  it("rejects a decimal mark for a zero-decimal currency", async () => {
+  it("never turns a group separator into a decimal on range delete", async () => {
     const user = userEvent.setup();
-    // No such currency today, but the component is written to adapt -
-    // this is the branch that would otherwise go untested until one is
-    // added.
-    const zeroDecimal: CurrencyConfig = {
-      ...CURRENCY_MAP.COP,
-      decimalDigits: 0,
-    };
-    render(<Harness config={zeroDecimal} />);
+    const { unmount } = render(
+      <Harness config={CURRENCY_MAP.USD} initialValue="1200" />,
+    );
 
     await user.click(field());
-    await user.type(field(), "12.50");
+    // Select "00" in "1,200" -> leaves "1,2" which must read as 12, not 1.2.
+    field().setSelectionRange(3, 5);
+    await user.keyboard("{Backspace}");
 
-    // The mark is discarded like any other invalid character, so the
-    // digits run together rather than being read as a fraction.
-    expect(canonical()).toBe("1250");
-    expect(field()).toHaveProperty("inputMode", "numeric");
+    expect(field().value).toBe("12");
+    expect(canonical()).toBe("12");
+    unmount();
+
+    render(<Harness config={CURRENCY_MAP.EUR} initialValue="1200" />);
+    await user.click(field());
+    field().setSelectionRange(3, 5);
+    await user.keyboard("{Backspace}");
+
+    expect(field().value).toBe("12");
+    expect(canonical()).toBe("12");
   });
 });

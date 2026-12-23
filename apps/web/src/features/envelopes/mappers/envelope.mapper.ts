@@ -1,10 +1,14 @@
 import { ExpenseMapper } from "@/features/expenses/mappers/expense.mapper";
 import type { Expense } from "@/features/expenses/types";
 import { parseCalendarDate } from "@/shared/utils/date-helpers";
-import type { CurrencyCode } from "@/shared/utils/format-currency";
+import {
+  CURRENCY_MAP,
+  normalizeAmountString,
+  type CurrencyCode,
+} from "@/shared/utils/format-currency";
 import type { EnvelopeFormValues } from "@/features/envelopes/schemas/envelope.schema";
 import type { EnvelopeApi } from "@/features/envelopes/schemas/envelope.schema";
-import type { Envelope } from "@/features/envelopes/types";
+import type { EditableEnvelope, Envelope } from "@/features/envelopes/types";
 
 /** List endpoint reports the range; detail endpoint embeds expenses so derive it from them. */
 function expenseDateRange(
@@ -53,4 +57,19 @@ export const EnvelopeMapper = {
       expenseDateRange: expenseDateRange(apiEnvelope, expenses),
     };
   },
+
+  toFormValues: (envelope: EditableEnvelope): EnvelopeFormValues => ({
+    name: envelope.name,
+    hasLimit: envelope.amount !== null,
+    amount:
+      envelope.amount !== null
+        ? normalizeAmountString(
+            envelope.amount,
+            CURRENCY_MAP[envelope.currency].decimalDigits,
+          )
+        : "",
+    // Must pass envelope.currency explicitly; EnvelopeForm defaults to "COP".
+    currency: envelope.currency,
+    categoryId: envelope.category?.id ?? "",
+  }),
 };
